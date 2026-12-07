@@ -407,8 +407,9 @@ function importXlsx(file){
   let m=0;if(inS){const ir=XLSX.utils.sheet_to_json(inS,{header:1,raw:true});const ik=i=>i.date+'|'+i.amt;const ih=new Set(S.income.map(ik));
    for(const r of ir){const d=cellDate(r[0]);if(!d)continue;const a=parseFloat(r[3]);if(!(a>0))continue;const i={id:uid(),date:d,source:String(r[1]||'Income'),note:String(r[2]||''),amt:r2(a)};if(ih.has(ik(i)))continue;S.income.push(i);m++}}
   const ov=wb.Sheets['Overview & Balance'];let opMsg='';
-  if(ov&&!S.opening.date){const c=ov['B7'];const f=c&&(c.f||'');const mm=String(f).match(/^\s*=?\s*([\d.]+)/);const dm=String(f).match(/DATE\((\d{4}),\s*(\d+),\s*(\d+)\)/);
-   if(mm&&dm){const od=dm[1]+'-'+dm[2].padStart(2,'0')+'-'+dm[3].padStart(2,'0');const same=S.income.filter(i=>i.date===od).reduce((a,i)=>a+i.amt,0);
+  if(ov&&!S.opening.date){const c=ov['B7'];const f=c&&(c.f||'');let mm=String(f).match(/^\s*=?\s*([\d.]+)/);const dm=String(f).match(/DATE\((\d{4}),\s*(\d+),\s*(\d+)\)/);let od=dm?dm[1]+'-'+dm[2].padStart(2,'0')+'-'+dm[3].padStart(2,'0'):null;
+   if(/\$?K\$?4/.test(f)&&ov['K4']&&ov['K5']){mm=[0,String(ov['K4'].v)];od=cellDate(ov['K5'].v);}
+   if(mm&&od){const same=S.income.filter(i=>i.date===od).reduce((a,i)=>a+i.amt,0);
     S.opening={date:od,amount:r2(parseFloat(mm[1])-same),note:'Balance at the start of '+od+', before that day\'s income (from your sheet: '+fmt(parseFloat(mm[1]))+' after it).'};opMsg=', starting balance set';}}
   if(!S.recurring.length&&S.expenses.length){const last=c=>{const a=S.expenses.filter(e=>e.cat===c).sort((x,y)=>y.date.localeCompare(x.date))[0];return a&&a.amt};
    const inc=[...S.income].sort((x,y)=>y.date.localeCompare(x.date))[0];
