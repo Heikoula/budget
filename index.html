@@ -396,7 +396,7 @@ function cellDate(v){if(v instanceof Date)return iso(v);if(typeof v==='number'){
 function importXlsx(file){
  if(!file)return; if(!window.XLSX)return toast('Excel tools still loading — try again');
  const fr=new FileReader();fr.onload=()=>{try{
-  const wb=XLSX.read(fr.result,{type:'array',cellDates:true});
+  const wb=XLSX.read(fr.result,{type:'array',cellDates:false});
   const exS=wb.Sheets['Expense Log'], inS=wb.Sheets['Income Log'];
   if(!exS)return toast('No "Expense Log" tab found');
   const rows=XLSX.utils.sheet_to_json(exS,{header:1,raw:true});
