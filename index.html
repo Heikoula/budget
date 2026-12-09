@@ -102,7 +102,19 @@ function seedState(){
 let S;
 try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){S=null}
 if(!S||!S.version)S=seedState();
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('Could not save on this device')}}
+const LISTS=['expenses','income','recurring','goals'];
+const metaOf=o=>JSON.stringify({c:o.categories,o:o.opening,v:o.voiceLang});
+let SNAP=null;
+function snapshot(){const m={};LISTS.forEach(k=>(S[k]||[]).forEach(r=>{const {u,...rest}=r;m[r.id]=JSON.stringify(rest)}));SNAP={m,meta:metaOf(S)}}
+function stamp(){ // mark what changed since the last snapshot, so syncing knows which copy is newer
+ if(!S.deleted)S.deleted={};if(!S.metaU)S.metaU=0;const now=Date.now(),seen={};
+ if(!SNAP){snapshot();return}
+ LISTS.forEach(k=>(S[k]=S[k]||[]).forEach(r=>{seen[r.id]=1;const {u,...rest}=r;if(SNAP.m[r.id]!==JSON.stringify(rest))r.u=now}));
+ for(const id in SNAP.m)if(!seen[id])S.deleted[id]=now;
+ if(metaOf(S)!==SNAP.meta)S.metaU=now;
+ snapshot();
+}
+function save(){stamp();try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('Could not save on this device')}if(window.Sync)Sync.later()}
 save();
 
 let view='home', curMonth=(()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')})();
@@ -232,7 +244,8 @@ function vMore(){
  <div class="card"><h2>Categories</h2><div class="list">${S.categories.map((c,i)=>`<div class="it"><span><span style="color:${c.color}">●</span> ${esc(c.name)}</span><button class="btn small danger" data-delcat="${i}">Remove</button></div>`).join('')}</div>
  <div class="row" style="margin-top:8px"><input class="field" id="newCat" placeholder="New category"><button class="btn small" id="addCat">Add</button></div></div>
  <div class="card"><h2>Voice input language</h2><select class="field" id="vl"><option value="en-US" ${S.voiceLang==='en-US'?'selected':''}>English</option><option value="ar-SA" ${S.voiceLang==='ar-SA'?'selected':''}>العربية</option></select></div>
- <div class="card"><h2>Your data</h2><p class="muted">Everything is saved only on this device. Export to Excel now and then as a backup.</p><button class="btn small danger" id="reset">Reset app to my original sheet</button></div>`;
+ <div class="card"><h2>Sync between devices</h2>${Sync.on?`<p class="muted">Connected as <b>${esc(Sync.name)}</b>. Your phone and computer share the same data. Changes sync within a few seconds when online.</p><p id="syncSt" class="muted">${esc(Sync.msg)}</p><div class="row" style="justify-content:flex-start;gap:8px"><button class="btn small" id="syncNow">Sync now</button><button class="btn small ghost" id="syncOff">Disconnect this device</button></div>`:`<p class="muted">Paste your sync key (from GitHub) to keep this device in step with your others. Your data is stored in your private GitHub repository budget-data.</p><div class="grid2"><div><label>This device</label><select class="field" id="syncName"><option>Phone</option><option>Computer</option></select></div><div><label>Sync key</label><input class="field" id="syncKey" type="password" autocomplete="off" placeholder="github_pat_…"></div></div><button class="btn small" style="margin-top:10px" id="syncGo">Connect</button>`}</div>
+ <div class="card"><h2>Your data</h2><p class="muted">Everything is saved on this device${Sync.on?' and in your private sync copy':''}. Export to Excel now and then as a backup.</p><button class="btn small danger" id="reset">Reset app to my original sheet</button></div>`;
 }
 function render(){
  monthOptions();
@@ -341,7 +354,7 @@ function bindView(){
    panel.querySelector('#x').onclick=closeSheet;panel.querySelector('#s').onclick=()=>{const a=parseFloat(panel.querySelector('#gAdd').value);if(a){g.saved=r2(g.saved+a);save();closeSheet();render();toast(g.saved>=g.target?'🎉 Goal reached!':'Added')}};setTimeout(()=>panel.querySelector('#gAdd').focus(),50)})});
  const on=(id,f)=>{const el=v.querySelector('#'+id);if(el)el.onclick=f};
  on('addInc',()=>incomeForm());on('addRec',()=>recForm());on('editLimits',limitsForm);on('addGoal',()=>goalForm());
- on('exp',exportXlsx);on('reset',e=>{const b=e.target;if(b.dataset.sure){S=seedState();save();render();toast('Reset done')}else{b.dataset.sure=1;b.textContent='Tap again — this erases everything added in the app'}});
+ on('exp',exportXlsx);on('syncNow',()=>Sync.run());on('syncOff',()=>{Sync.off();render()});on('syncGo',()=>{const k=v.querySelector('#syncKey').value;if(!k.trim())return toast('Paste your sync key first');Sync.connect(k,v.querySelector('#syncName').value,!S.expenses.length&&!S.income.length);render()});on('reset',e=>{const b=e.target;if(b.dataset.sure){S=seedState();save();render();toast('Reset done')}else{b.dataset.sure=1;b.textContent='Tap again — this erases everything added in the app'}});
  on('opSave',()=>{S.opening.date=v.querySelector('#opD').value;S.opening.amount=r2(parseFloat(v.querySelector('#opA').value)||0);save();toast('Saved')});
  on('addCat',()=>{const n=v.querySelector('#newCat').value.trim();if(!n||S.categories.find(c=>c.name.toLowerCase()===n.toLowerCase()))return;S.categories.push({name:n,limit:0,color:COLORS[S.categories.length%COLORS.length]});save();render()});
  v.querySelectorAll('[data-delcat]').forEach(el=>el.onclick=()=>{const c=S.categories[+el.dataset.delcat];if(S.expenses.some(e=>e.cat===c.name)&&!el.dataset.sure){el.dataset.sure=1;el.textContent='Has expenses — tap again';return}S.categories.splice(+el.dataset.delcat,1);save();render()});
@@ -421,6 +434,59 @@ function importXlsx(file){
 
 if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
 render();
+
+/* ---------- Sync between devices (private GitHub repository Heikoula/budget-data) ---------- */
+var Sync=(()=>{
+ const CFG='mybudget.sync', REPO='Heikoula/budget-data', FILE='data.json';
+ let cfg={};try{cfg=JSON.parse(localStorage.getItem(CFG))||{}}catch(e){}
+ const put=()=>{try{localStorage.setItem(CFG,JSON.stringify(cfg))}catch(e){}};
+ let t=null,busy=false,again=false;
+ const b64e=s=>btoa(unescape(encodeURIComponent(s))), b64d=s=>decodeURIComponent(escape(atob(s.replace(/\n/g,''))));
+ const api=(method,body)=>fetch('https://api.github.com/repos/'+REPO+'/contents/'+FILE+(method==='GET'?'?t='+Date.now():''),{method,cache:'no-store',
+   headers:{Authorization:'Bearer '+cfg.token,Accept:'application/vnd.github+json'},body:body?JSON.stringify(body):undefined});
+ async function pull(){const r=await api('GET');if(r.status===404)return {data:null,sha:null};if(!r.ok)throw new Error(String(r.status));const j=await r.json();return {data:JSON.parse(b64d(j.content)),sha:j.sha}}
+ function merge(L,R){
+  const out={...L};out.deleted={...(L.deleted||{})};
+  for(const id in (R.deleted||{}))out.deleted[id]=Math.max(out.deleted[id]||0,R.deleted[id]);
+  LISTS.forEach(k=>{const m=new Map();(L[k]||[]).forEach(r=>m.set(r.id,r));
+   (R[k]||[]).forEach(r=>{const l=m.get(r.id);if(!l||(r.u||0)>(l.u||0))m.set(r.id,r)});
+   out[k]=[...m.values()].filter(r=>!((out.deleted[r.id]||0)>=(r.u||0)&&out.deleted[r.id]))});
+  if((R.metaU||0)>(L.metaU||0)||(!L.metaU&&R.categories)){out.categories=R.categories;out.opening=R.opening;out.voiceLang=R.voiceLang;out.metaU=R.metaU}
+  return out;
+ }
+ function status(x){cfg.msg=x;put();const el=document.getElementById('syncSt');if(el)el.textContent=x}
+ async function run(mode){
+  if(!cfg.token)return;
+  if(busy){again=true;return}busy=true;status('Syncing…');
+  try{
+   let done=false;
+   for(let tries=0;tries<3&&!done;tries++){
+    const {data,sha}=await pull();
+    const before=JSON.stringify(S);
+    S=(mode==='adopt'&&data)?data:(data?merge(S,data):S);
+    SNAP=null;stamp();localStorage.setItem(KEY,JSON.stringify(S));
+    const changedHere=JSON.stringify(S)!==before;
+    if(data&&JSON.stringify(S)===JSON.stringify(data)){done=true;cfg.last=Date.now();if(changedHere)rerender();break}
+    const body={message:'Sync from '+(cfg.name||'device'),content:b64e(JSON.stringify(S))};if(sha)body.sha=sha;
+    const r=await api('PUT',body);
+    if(r.ok){done=true;cfg.last=Date.now();if(changedHere)rerender();break}
+    if(r.status===409||r.status===422){mode=null;continue}
+    throw new Error(String(r.status));
+   }
+   status(done?'Synced at '+new Date(cfg.last).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'Sync failed — will retry');
+  }catch(e){status(/401|403|404/.test(e.message)?'Sync key not accepted — check it below':'Sync failed — will retry when online');}
+  busy=false;if(again){again=false;run()}
+ }
+ function rerender(){try{if(!sheet.classList.contains('open'))render()}catch(e){}}
+ const later=()=>{if(!cfg.token)return;clearTimeout(t);t=setTimeout(()=>run(),2500)};
+ document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')run()});
+ window.addEventListener('online',()=>run());
+ setTimeout(()=>run(),800);
+ setInterval(()=>{if(document.visibilityState==='visible')run()},60000);
+ return {later,run,get on(){return !!cfg.token},get msg(){return cfg.msg||''},get name(){return cfg.name||''},
+  connect(token,name,adopt){cfg.token=String(token).trim();cfg.name=name||'device';put();run(adopt?'adopt':null)},
+  off(){cfg={};put()}};
+})();
 </script>
 </body>
 </html>
